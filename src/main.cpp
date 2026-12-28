@@ -197,6 +197,37 @@ void extraLoop()
 {
   LOOP_STAGE("MQTT receive");
   client.loop();
+  if (config.sg4Relay)
+  {
+    static unsigned long lastRelayProbe = 0;
+    if (millis() - lastRelayProbe >= 5000)
+    {
+      lastRelayProbe = millis();
+      const bool wasReady = smartGridRelayReady;
+      uint8_t relayRegister;
+      const bool probeSucceeded = smartGridRelay.readRelays(relayRegister);
+      if (!wasReady && probeSucceeded)
+      {
+        // The unit keeps its relays while it has power: after a mere I2C dropout they still hold the wanted state
+        // and nothing is switched (no compressor stop). Only when they differ (the unit restarted, its relays all
+        // open) is the wanted state written back, in one write, so heating and cooling never close together.
+        const uint8_t wanted = (heatingOn ? 0x01 : 0) | ((sgMode & 1) ? 0x02 : 0) | ((sgMode & 2) ? 0x04 : 0) |
+                               (coolingOn ? 0x08 : 0);
+        const uint8_t found = relayRegister & 0x0F;
+        bool restored = true;
+        if (found != wanted)
+        {
+          restored = smartGridRelay.writeRelays((relayRegister & 0xF0) | wanted);
+          eventAddf("M5Stack 4-Relay: relays were 0x%X, restored to 0x%X%s", found, wanted, restored ? "" : " failed");
+        }
+        updateRelayConnection(restored);
+      }
+      else
+      {
+        updateRelayConnection(probeSucceeded);
+      }
+    }
+  }
   LOOP_STAGE("ArduinoOTA");
   ArduinoOTA.handle();
   while (busy)
@@ -1619,7 +1650,7 @@ void hpTask(void *)
 
 void setupPins()
 {
-  if (config.thermPin >= 0)
+  if (!config.sg4Relay && config.thermPin >= 0)
   {
     // Its level was set by readEEPROM() just before (the state kept across restarts): an output starts low, which
     // closed an active-low relay until that state was restored, two seconds later on the boards with a screen
@@ -1636,7 +1667,7 @@ void setupPins()
     pinMode(config.safetyPin, OUTPUT);
   }
 
-  if (config.sg1Pin >= 0 && config.sg2Pin >= 0)
+  if (!config.sg4Relay && config.sg1Pin >= 0 && config.sg2Pin >= 0)
   {
     //Smartgrid pins - Set first to the inactive state, before configuring as outputs (avoid false triggering when initializing)
     digitalWrite(config.sg1Pin, sgInactiveState());
@@ -1726,6 +1757,12 @@ void setup()
   heapMark("config, pins, statistics");
   setupScreen();
   heapMark("screen");
+  if (config.sg4Relay)
+  {
+    const bool relayReady = smartGridRelay.begin(&Wire, 32, 33) && smartGridRelay.Init(true);
+    updateRelayConnection(relayReady);
+    Serial.printf("M5Stack 4-Relay I2C: %s\n", smartGridRelayReady ? "ready" : "not detected or initialization failed");
+  }
   MySerial.begin(9600, SERIAL_CONFIG, config.rxPin, config.txPin);
   heapMark("heat pump serial port");
 #ifdef ARDUINO_M5Stick_C_Plus

@@ -5,6 +5,7 @@
 #include "version.h"
 #include "comm.h"
 #include <esp_timer.h>
+#include "Unit_4RELAY.h"
 
 #include "topics.h"
 #include "sgdiscovery.h"
@@ -221,15 +222,18 @@ void setupMqttClient()
 }
 
 // Relay states, for the web interface
-bool thermostatOn = false;
+bool heatingOn = false;    // the heating demand (thermostat) relay is closed
 bool coolingOn = false;    // the cooling demand relay is closed
 bool safetyActive = false; // the heat pump is stopped by the safety relay
 int sgMode = 0;
+bool smartGridRelayReady = false;
+bool relayConnectionKnown = false;
+UNIT_4RELAY smartGridRelay;
 
 int thermActiveState() { return config.thermActiveHigh ? HIGH : LOW; }
 int coolActiveState() { return config.coolActiveHigh ? HIGH : LOW; }
-// The cooling demand relay: a pin of its own, not the thermostat relay's
-bool coolConfigured() { return config.coolPin >= 0 && config.coolPin != config.thermPin; }
+// The cooling demand relay on a GPIO pin of its own, not the thermostat relay's (not with the M5Stack 4-Relay unit)
+bool coolConfigured() { return !config.sg4Relay && config.coolPin >= 0 && config.coolPin != config.thermPin; }
 
 // When the board last subscribed: a retained command reaches it within moments of that, at every connection
 static unsigned long mqttSubscribedAt = 0;
@@ -255,6 +259,63 @@ static bool discoveryFits(int written, size_t size, const char *what)
 int sgActiveState() { return config.sgActiveHigh ? HIGH : LOW; }
 int sgInactiveState() { return config.sgActiveHigh ? LOW : HIGH; }
 int safetyActiveState() { return config.safetyActiveHigh ? HIGH : LOW; }
+bool heatingRelayConfigured() { return config.sg4Relay || config.thermPin >= 0; }
+bool coolingRelayConfigured() { return config.sg4Relay || coolConfigured(); }
+
+void updateRelayConnection(bool connected)
+{
+  const bool changed = !relayConnectionKnown || smartGridRelayReady != connected;
+  smartGridRelayReady = connected;
+  if (!changed)
+    return;
+
+  relayConnectionKnown = true;
+  eventAddf("M5Stack 4-Relay I2C: %s", connected ? "connected" : "connection lost");
+  if (config.sg4Relay && client.connected())
+    mqttPublish(mqttTopics.relayConnectionState, connected ? "ON" : "OFF", true);
+}
+
+bool applySpaceDemandRelays(bool heat, bool cool)
+{
+  if (config.sg4Relay)
+  {
+    if (!smartGridRelayReady)
+      return false;
+    bool success;
+    if (heat)
+      success = smartGridRelay.relayWrite(3, false) && smartGridRelay.relayWrite(0, true);
+    else if (cool)
+      success = smartGridRelay.relayWrite(0, false) && smartGridRelay.relayWrite(3, true);
+    else
+      success = smartGridRelay.relayWrite(0, false) && smartGridRelay.relayWrite(3, false);
+    updateRelayConnection(success);
+    return success;
+  }
+
+  // GPIO: the contact being released opens first, so the unit never sees both demands
+  if (heat && coolConfigured())
+    digitalWrite(config.coolPin, !coolActiveState());
+  if (cool && config.thermPin >= 0)
+    digitalWrite(config.thermPin, !thermActiveState());
+  if (config.thermPin >= 0)
+    digitalWrite(config.thermPin, heat ? thermActiveState() : !thermActiveState());
+  if (coolConfigured())
+    digitalWrite(config.coolPin, cool ? coolActiveState() : !coolActiveState());
+  return true;
+}
+
+bool setSmartGridRelays(bool sg1, bool sg2)
+{
+  if (config.sg4Relay)
+  {
+    const bool success = smartGridRelayReady && smartGridRelay.relayWrite(1, sg2) && smartGridRelay.relayWrite(2, sg1);
+    updateRelayConnection(success);
+    return success;
+  }
+  digitalWrite(config.sg1Pin, sg1 ? sgActiveState() : sgInactiveState());
+  digitalWrite(config.sg2Pin, sg2 ? sgActiveState() : sgInactiveState());
+  return true;
+}
 
 /*
  * Publishes a retained device discovery profile to MQTT, so Home Assistant can auto-configure our device and its sensors.
@@ -310,12 +371,12 @@ void mqttRetireDiscovery()
 {
   if (!client.connected())
     return;
-  const char *cfgs[] = {mqttTopics.cfgSensor, mqttTopics.cfgSwitch, mqttTopics.cfgSg, mqttTopics.cfgSafety,
+  const char *cfgs[] = {mqttTopics.cfgSensor, mqttTopics.cfgSwitch, mqttTopics.cfgHeating, mqttTopics.cfgSg, mqttTopics.cfgRelayConnection, mqttTopics.cfgSafety,
                         mqttTopics.cfgLimit, mqttTopics.cfgLimitOn, mqttTopics.cfgUpdate, mqttTopics.cfgDevice,
                         mqttTopics.cfgCool};
   for (const char *t : cfgs)
     client.publish(t, "", true);
-  const char *states[] = {mqttTopics.state, mqttTopics.safetyState, mqttTopics.detect, mqttTopics.updateTopic,
+  const char *states[] = {mqttTopics.state, mqttTopics.safetyState, mqttTopics.relayConnectionState, mqttTopics.detect, mqttTopics.updateTopic,
                           mqttTopics.coolState};
   for (const char *t : states)
     client.publish(t, "", true);
@@ -335,21 +396,24 @@ void saveEEPROM(uint8_t state){
 
 void readEEPROM(){
   if ('R' == EEPROM.read(EEPROM_CHK)){
-    if (config.thermPin >= 0){
+    if (!config.sg4Relay && config.thermPin >= 0){
       digitalWrite(config.thermPin,EEPROM.read(EEPROM_STATE));
     }
-    thermostatOn = EEPROM.read(EEPROM_STATE) == thermActiveState();
-    mqttSerial.printf("Restoring previous state: %s",(EEPROM.read(EEPROM_STATE) == thermActiveState())? "On":"Off" );
+    // The M5Stack 4-Relay unit starts with every relay open: both demands start off there
+    heatingOn = !config.sg4Relay && EEPROM.read(EEPROM_STATE) == thermActiveState();
+    mqttSerial.printf("Restoring previous heating state: %s", heatingOn ? "On":"Off" );
     // The cooling demand as it was (1: on; anything else, like the 0xFF of a board that never had it: off). Never
     // with the heating demand: the heating one wins
-    coolingOn = coolConfigured() && EEPROM.read(EEPROM_COOL) == 1 && !(config.thermPin >= 0 && thermostatOn);
+    coolingOn = coolConfigured() && EEPROM.read(EEPROM_COOL) == 1 && !(config.thermPin >= 0 && heatingOn);
   }
   else{
     mqttSerial.printf("EEPROM not initialized (%d). Initializing...",EEPROM.read(EEPROM_CHK));
     EEPROM.write(EEPROM_CHK,'R');
     EEPROM.write(EEPROM_STATE,!thermActiveState());
     EEPROM.commit();
-    if (config.thermPin >= 0){
+    heatingOn = false;
+    coolingOn = false;
+    if (!config.sg4Relay && config.thermPin >= 0){
       digitalWrite(config.thermPin,!thermActiveState());
     }
   }
@@ -357,18 +421,38 @@ void readEEPROM(){
     digitalWrite(config.coolPin, coolingOn ? coolActiveState() : !coolActiveState()); // its level before it becomes an output
 }
 
-// The cooling demand relay to its state: the pin, the state kept for the next start, the state told to the broker
-static void coolApply()
+void publishSpaceDemandStates()
 {
-  if (!coolConfigured())
-    return;
-  digitalWrite(config.coolPin, coolingOn ? coolActiveState() : !coolActiveState());
-  if (EEPROM.read(EEPROM_COOL) != (coolingOn ? 1 : 0))
+  client.publish(mqttTopics.state, heatingOn ? "ON" : "OFF", true);
+  if (coolingRelayConfigured())
+    client.publish(mqttTopics.coolState, coolingOn ? "ON" : "OFF", true);
+}
+
+// Heating or cooling demand on or off, through the GPIO pins or the M5Stack 4-Relay unit. The two are never on
+// together: switching one on releases the other first (demandSwitch, relays.h). The states are kept for the next
+// start (flash written only when they change) and told to the broker. False when the 4-Relay unit did not take it.
+bool setSpaceDemand(bool heating, bool on)
+{
+  bool nextHeating = heatingOn, nextCooling = coolingOn;
+  if (heating)
+    demandSwitch(nextHeating, nextCooling, on);
+  else
+    demandSwitch(nextCooling, nextHeating, on);
+  if (!applySpaceDemandRelays(nextHeating, nextCooling))
+    return false;
+
+  heatingOn = nextHeating;
+  coolingOn = nextCooling;
+  const uint8_t heatState = heatingOn ? thermActiveState() : !thermActiveState();
+  const uint8_t coolState = coolingOn ? 1 : 0;
+  if (EEPROM.read(EEPROM_STATE) != heatState || EEPROM.read(EEPROM_COOL) != coolState)
   {
-    EEPROM.write(EEPROM_COOL, coolingOn ? 1 : 0);
+    EEPROM.write(EEPROM_STATE, heatState);
+    EEPROM.write(EEPROM_COOL, coolState);
     EEPROM.commit();
   }
-  client.publish(mqttTopics.coolState, coolingOn ? "ON" : "OFF", true);
+  publishSpaceDemandStates();
+  return true;
 }
 
 // One connection attempt; on success publishes the discovery messages and subscribes.
@@ -388,42 +472,31 @@ bool mqttConnectOnce()
     {
       mqttSerial.println("connected!");
       auto &json = mqttDiscoveryJson;
-      int sensorLen = boardSensorDiscovery(json, sizeof(json), mqttTopics, BOARD_NAME); // with the board as the device's model
-      if (discoveryFits(sensorLen, sizeof(json), "the AlthermaSensors entity"))
-        client.publish(mqttTopics.cfgSensor, json, true);
       client.publish(mqttTopics.lwt, "Online", true);
-      if (config.thermPin >= 0)
+      if (heatingRelayConfigured())
       {
-        if (mqttTopics.legacy) // the legacy switch had no unique id: keep it so for the default base
-          snprintf(json, sizeof(json), "{\"name\":\"Altherma\",\"cmd_t\":\"~/POWER\",\"stat_t\":\"~/STATE\",\"pl_off\":\"OFF\",\"pl_on\":\"ON\",\"~\":\"%s\"}",
-                   mqttTopics.base);
-        else // a second board needs its own entity
-          snprintf(json, sizeof(json), "{\"name\":\"Altherma\",\"cmd_t\":\"~/POWER\",\"stat_t\":\"~/STATE\",\"pl_off\":\"OFF\",\"pl_on\":\"ON\",\"~\":\"%s\","
-                   "\"uniq_id\":\"%s_thermostat\",\"device\":{\"identifiers\":[\"%s\"],\"name\":\"%s\"}}",
-                   mqttTopics.base, mqttTopics.id, mqttTopics.relayDeviceId, mqttTopics.relayDeviceName);
-        client.publish(mqttTopics.cfgSwitch, json, true);
+        snprintf(json, sizeof(json), "{\"name\":\"Altherma Heating\",\"cmd_t\":\"~/POWER\",\"stat_t\":\"~/STATE\",\"pl_off\":\"OFF\",\"pl_on\":\"ON\",\"~\":\"%s\","
+                 "\"uniq_id\":\"%s_heating\",\"device\":{\"identifiers\":[\"%s\"],\"name\":\"%s\"}}",
+                 mqttTopics.base, mqttTopics.id, mqttTopics.deviceId, mqttTopics.deviceName);
+        client.publish(mqttTopics.cfgHeating, json, true);
       }
       else
+        client.publish(mqttTopics.cfgHeating, "", true);
+
+      if (coolingRelayConfigured())
       {
-        // No thermostat relay: remove the switch from HA
-        client.publish(mqttTopics.cfgSwitch, "", true);
-      }
-      if (coolConfigured())
-      {
-        // The cooling demand relay, a switch next to the thermostat one
+        // The cooling demand relay (a GPIO pin, or relay 4 of the M5Stack 4-Relay unit), next to the heating one
         int coolLen = snprintf(json, sizeof(json),
                  "{\"name\":\"Altherma Cooling\",\"cmd_t\":\"~/COOL\",\"stat_t\":\"~/COOL_STATE\",\"pl_off\":\"OFF\",\"pl_on\":\"ON\",\"~\":\"%s\","
                  "\"uniq_id\":\"%s_cooling\",\"icon\":\"mdi:snowflake\",\"device\":{\"identifiers\":[\"%s\"],\"name\":\"%s\"}}",
-                 mqttTopics.base, mqttTopics.id, mqttTopics.relayDeviceId, mqttTopics.relayDeviceName);
+                 mqttTopics.base, mqttTopics.id, mqttTopics.deviceId, mqttTopics.deviceName);
         if (discoveryFits(coolLen, sizeof(json), "the cooling switch"))
           client.publish(mqttTopics.cfgCool, json, true);
-        client.publish(mqttTopics.coolState, coolingOn ? "ON" : "OFF", true);
         client.subscribe(mqttTopics.cool);
       }
       else
-      {
         client.publish(mqttTopics.cfgCool, "", true);
-      }
+      publishSpaceDemandStates();
 
       publishHomeAssistantDeviceDiscovery();
 
@@ -434,7 +507,16 @@ bool mqttConnectOnce()
       if (smartGridConfigured())
       {
       // Smart Grid
-      int sgLen = smartGridDiscovery(json,sizeof(json),mqttTopics,BOARD_NAME);
+      // On the device of the readings, like the heating and cooling switches (not smartGridDiscovery(), which
+      // puts it on the relay device)
+      int sgLen = snprintf(json, sizeof(json),
+               "{\"availability\":[{\"topic\":\"%s\",\"payload_available\":\"Online\",\"payload_not_available\":\"Offline\"}],\"availability_mode\":\"all\","
+               "\"unique_id\":\"%s_sg\",\"device\":{\"identifiers\":[\"%s\"],\"name\":\"%s\"},"
+               "\"icon\":\"mdi:solar-power\",\"name\":\"EspAltherma Smart Grid\",\"command_topic\":\"%s\","
+               "\"command_template\":\"{%% if value == 'Free Running' %%} 0 {%% elif value == 'Forced Off' %%} 1 {%% elif value == 'Recommended On' %%} 2 {%% elif value == 'Forced On' %%} 3 {%% else %%} 0 {%% endif %%}\","
+               "\"options\":[\"Free Running\",\"Forced Off\",\"Recommended On\",\"Forced On\"],\"state_topic\":\"%s\","
+               "\"value_template\":\"{%% set mapper = { '0':'Free Running', '1':'Forced Off', '2':'Recommended On', '3':'Forced On' } %%} {%% set word = mapper[value] %%} {{ word }}\"}",
+               mqttTopics.lwt, mqttTopics.id, mqttTopics.deviceId, mqttTopics.deviceName, mqttTopics.sgSet, mqttTopics.sgState);
       if (discoveryFits(sgLen, sizeof(json), "the Smart Grid select"))
         client.publish(mqttTopics.cfgSg, json, true);
       client.subscribe(mqttTopics.sgSet);
@@ -444,6 +526,22 @@ bool mqttConnectOnce()
       {
       // Publish empty retained message so discovered entities are removed from HA
       client.publish(mqttTopics.cfgSg, "", true);
+      }
+
+      if (config.sg4Relay)
+      {
+        snprintf(json, sizeof(json),
+                 "{\"availability\":[{\"topic\":\"%s\",\"payload_available\":\"Online\",\"payload_not_available\":\"Offline\"}],\"availability_mode\":\"all\","
+                 "\"unique_id\":\"%s_relay_connection\",\"device\":{\"identifiers\":[\"%s\"],\"name\":\"%s\"},"
+                 "\"name\":\"Relay connection\",\"device_class\":\"connectivity\",\"state_topic\":\"%s\",\"payload_on\":\"ON\",\"payload_off\":\"OFF\"}",
+                 mqttTopics.lwt, mqttTopics.id, mqttTopics.deviceId, mqttTopics.deviceName, mqttTopics.relayConnectionState);
+        client.publish(mqttTopics.cfgRelayConnection, json, true);
+        client.publish(mqttTopics.relayConnectionState, smartGridRelayReady ? "ON" : "OFF", true);
+      }
+      else
+      {
+        client.publish(mqttTopics.cfgRelayConnection, "", true);
+        client.publish(mqttTopics.relayConnectionState, "", true);
       }
 
       if (config.safetyPin >= 0)
@@ -502,35 +600,7 @@ bool mqttConnectOnce()
 void callbackTherm(byte *payload, unsigned int length)
 {
   payload[length] = '\0';
-
-  // Is it ON or OFF?
-  // Ok I'm not super proud of this, but it works :p
-  if (config.thermPin < 0 && payload[0] != 'R')
-  {
-    mqttSerial.println("No thermostat relay configured, ignoring");
-  }
-  else if (length >= 2 && payload[1] == 'F') // length: an empty payload (a retained message being cleared) leaves the
-  { //turn off                                 // previous message's second letter in the buffer
-    digitalWrite(config.thermPin, !thermActiveState());
-    saveEEPROM(!thermActiveState());
-    thermostatOn = false;
-    client.publish(mqttTopics.state, "OFF", true);
-    mqttSerial.println("Turned OFF");
-  }
-  else if (length >= 2 && payload[1] == 'N')
-  { //turn on
-    if (demandSwitch(thermostatOn, coolingOn, true))
-    {
-      coolApply(); // the cooling contact opens first: the unit never sees both demands
-      mqttSerial.println("Cooling demand released");
-    }
-    digitalWrite(config.thermPin, thermActiveState());
-    saveEEPROM(thermActiveState());
-    thermostatOn = true;
-    client.publish(mqttTopics.state, "ON", true);
-    mqttSerial.println("Turned ON");
-  }
-  else if (mqttRestartCommand((const char *)payload)) // R, RESET, REBOOT or RESTART, nothing that merely starts with R
+  if (mqttRestartCommand((const char *)payload)) // R, RESET, REBOOT or RESTART, nothing that merely starts with R
   {
     // A retained command would come back at every connection and restart the board for ever: one that arrives
     // within moments of subscribing is the broker's copy, not a request
@@ -543,10 +613,19 @@ void callbackTherm(byte *payload, unsigned int length)
       restart_board("Restart requested over MQTT");
     }
   }
-  else
+  else if (!heatingRelayConfigured())
+    mqttSerial.println("No heating relay configured, ignoring");
+  // length: an empty payload (a retained message being cleared) leaves the previous message's second letter in the buffer
+  else if (length >= 2 && (payload[1] == 'F' || payload[1] == 'N'))
   {
-    mqttSerial.printf("Unknown message: %s\n", payload);
+    const bool on = payload[1] == 'N';
+    if (setSpaceDemand(true, on))
+      mqttSerial.println(on ? "Heating demand ON" : "Heating demand OFF");
+    else
+      mqttSerial.println("Heating demand not switched: 4-Relay I2C write failed");
   }
+  else
+    mqttSerial.printf("Unknown message: %s\n", payload);
 }
 
 #include "sgcontrol.h"
@@ -561,17 +640,10 @@ void callbackCool(byte *payload, unsigned int length)
     mqttSerial.printf("Unknown message: %s\n", payload);
     return;
   }
-  if (demandSwitch(coolingOn, thermostatOn, on))
-  {
-    // the heating contact opens first: the unit never sees both demands
-    if (config.thermPin >= 0)
-      digitalWrite(config.thermPin, !thermActiveState());
-    saveEEPROM(!thermActiveState());
-    client.publish(mqttTopics.state, "OFF", true);
-    mqttSerial.println("Heating demand released");
-  }
-  coolApply();
-  mqttSerial.println(on ? "Cooling demand ON" : "Cooling demand OFF");
+  if (setSpaceDemand(false, on)) // the heating contact opens first: the unit never sees both demands
+    mqttSerial.println(on ? "Cooling demand ON" : "Cooling demand OFF");
+  else
+    mqttSerial.println("Cooling demand not switched: 4-Relay I2C write failed");
 }
 
 void callbackSafety(byte *payload, unsigned int length)
@@ -878,7 +950,7 @@ void callback(char *topic, byte *payload, unsigned int length)
   {
     callbackSafety(payload, length);
   }
-  else if (coolConfigured() && strcmp(topic, mqttTopics.cool) == 0)
+  else if (coolingRelayConfigured() && strcmp(topic, mqttTopics.cool) == 0)
   {
     callbackCool(payload, length);
   }

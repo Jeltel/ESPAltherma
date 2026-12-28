@@ -409,9 +409,9 @@ static void statusJson(JsonDocument &doc)
   doc["reset_reason"] = resetReasonName();
   doc["restart_cause"] = restartCause; // saved by the firmware before restarting itself, "" otherwise
   JsonObject relays = doc["relays"].to<JsonObject>();
-  if (config.thermPin >= 0)
-    relays["thermostat"] = thermostatOn;
-  if (coolConfigured())
+  if (heatingRelayConfigured())
+    relays["heating"] = heatingOn;
+  if (coolingRelayConfigured())
     relays["cooling"] = coolingOn;
   if (config.safetyPin >= 0)
     relays["safety"] = safetyActive;
@@ -702,9 +702,8 @@ void webBegin()
     configFromJson(*next, doc.as<JsonVariantConst>());
     if (strcmp(next->model, config.model) != 0 && !doc["hp"]["layout_fixes"].is<JsonArrayConst>())
       next->fixCount = 0; // the corrections belong to the previous model
-    bool reboot = next->rxPin != config.rxPin || next->txPin != config.txPin || next->thermPin != config.thermPin ||
-                  next->coolPin != config.coolPin ||
-                  next->sg1Pin != config.sg1Pin || next->sg2Pin != config.sg2Pin || next->safetyPin != config.safetyPin ||
+    bool reboot = next->rxPin != config.rxPin || next->txPin != config.txPin || next->thermPin != config.thermPin || next->coolPin != config.coolPin ||
+                  next->sg1Pin != config.sg1Pin || next->sg2Pin != config.sg2Pin || next->sg4Relay != config.sg4Relay || next->safetyPin != config.safetyPin ||
                   strcmp(next->hostname, config.hostname) != 0 || strcmp(next->adminPwd, config.adminPwd) != 0;
     pendingConfig = next;
     JsonDocument res;
@@ -1504,9 +1503,8 @@ void webLoop()
                         next->statsBuhKW[0] != config.statsBuhKW[0] || next->statsBuhKW[1] != config.statsBuhKW[1];
     bool statsToggled = next->statsEnabled != config.statsEnabled;
     bool updateToggled = next->updateCheck != config.updateCheck;
-    bool reboot = next->rxPin != config.rxPin || next->txPin != config.txPin || next->thermPin != config.thermPin ||
-                  next->coolPin != config.coolPin ||
-                  next->sg1Pin != config.sg1Pin || next->sg2Pin != config.sg2Pin || next->safetyPin != config.safetyPin ||
+    bool reboot = next->rxPin != config.rxPin || next->txPin != config.txPin || next->thermPin != config.thermPin || next->coolPin != config.coolPin ||
+                  next->sg1Pin != config.sg1Pin || next->sg2Pin != config.sg2Pin || next->sg4Relay != config.sg4Relay || next->safetyPin != config.safetyPin ||
                   strcmp(next->hostname, config.hostname) != 0 || strcmp(next->adminPwd, config.adminPwd) != 0;
     if (baseChanged)
       mqttRetireDiscovery(); // the entities of the old base topic leave Home Assistant

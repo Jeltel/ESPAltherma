@@ -401,9 +401,13 @@ td.nowrap{white-space:nowrap;color:var(--ink2)}
    <div class="row"><label class="f"><span class="k">RX pin (to X10A TX)</span><input type="number" id="sRx"></label><label class="f"><span class="k">TX pin (to X10A RX)</span><input type="number" id="sTx"></label><label class="f"><span class="k">Read every (seconds)</span><input type="number" id="sFreq" min="5"></label></div>
    <div class="row"><label class="f"><span class="k">Outdoor temperature on the home page</span><select id="sOutdoor"><option value="unit">Outdoor unit's sensor</option><option value="aux">External sensor (R6T)</option></select></label><label class="f"><span class="k">Room temperature on the home page</span><select id="sIndoor"><option value="unit">The unit's own sensor</option><option value="aux">External sensor (R6T)</option></select></label></div>
    <p class="sub">When field setting [C-08] is "outdoor sensor" or "room sensor", the unit follows the external sensor: choose it here to show it, with the auxiliary sensor (R6T) among the selected values. Only this page changes: both readings stay in the values and in Home Assistant.</p></div>
-  <div class="card"><h2>Relays</h2><p class="sub">Optional: a thermostat input, the safety stop, Smart Grid. -1 = not used.</p>
-   <div class="row"><label class="f"><span class="k">Thermostat relay pin</span><input type="number" id="sTherm"></label><label class="f"><span class="k">Cooling relay pin</span><input type="number" id="sCool"></label><label class="f"><span class="k">Safety relay pin</span><input type="number" id="sSafety"></label><label class="f"><span class="k">Smart Grid pin 1</span><input type="number" id="sSg1"></label><label class="f"><span class="k">Smart Grid pin 2</span><input type="number" id="sSg2"></label></div>
-   <label class="chk"><input type="checkbox" id="sThermHigh">Thermostat relay active high</label><label class="chk"><input type="checkbox" id="sCoolHigh">Cooling relay active high</label><label class="chk"><input type="checkbox" id="sSafetyHigh">Safety relay active high</label><label class="chk"><input type="checkbox" id="sSgHigh">Smart Grid relays active high</label>
+  <div class="card"><h2>Relays</h2><p class="sub">Choose GPIO pins or the M5Stack 4-Relay for heating, cooling and Smart Grid. -1 = not used.</p>
+  <label class="f"><span class="k">Relay type</span><select id="sSgType"><option value="gpio">GPIO pins</option><option value="4relay">M5Stack 4-Relay (I2C)</option></select></label>
+  <div class="row" id="sGpioThermostatPins"><label class="f"><span class="k">Heating relay pin</span><input type="number" id="sTherm"></label><label class="f"><span class="k">Cooling relay pin</span><input type="number" id="sCool"></label></div>
+  <div class="row"><label class="f"><span class="k">Safety relay pin</span><input type="number" id="sSafety"></label></div>
+  <div class="row" id="sSgPins"><label class="f"><span class="k">Smart Grid pin 1</span><input type="number" id="sSg1"></label><label class="f"><span class="k">Smart Grid pin 2</span><input type="number" id="sSg2"></label></div>
+  <p class="sub" id="sSgI2cHint" hidden>Uses I2C on GPIO 32 (SDA) and GPIO 33 (SCL): Relay 1 = heating, Relay 2/3 = Smart Grid, Relay 4 = cooling.</p>
+  <label class="chk" id="sThermHighBox"><input type="checkbox" id="sThermHigh">Heating relay active high</label><label class="chk" id="sCoolHighBox"><input type="checkbox" id="sCoolHigh">Cooling relay active high</label><label class="chk"><input type="checkbox" id="sSafetyHigh">Safety relay active high</label><label class="chk" id="sSgHighBox"><input type="checkbox" id="sSgHigh">Smart Grid relays active high</label>
    <label class="f"><span class="k">SG timeout (seconds)</span><input type="number" id="sSgTimeout" min="0" max="86400" step="1" translate="no"></label>
    <p class="sub">0 disables the timeout. Otherwise, resend the Smart Grid command before this interval ends; without a new command, the relays return to normal operation. Do not retain these commands.</p></div>
   <div class="card"><h2>MQTT output</h2><p class="sub">For other home automation systems; Home Assistant needs nothing here.</p>
@@ -691,8 +695,8 @@ function renderTiles() {
   const togs = [];
   const tog = (on, text) => el('div', {class: 'tog' + (on ? ' on' : '')}, el('i'), text);
   if (r.safety != null) togs.push(tog(r.safety, r.safety ? t('Safety: heat pump stopped') : t('Safety off')));
-  if (r.thermostat != null) togs.push(tog(r.thermostat, r.thermostat ? t('Thermostat on') : t('Thermostat off')));
-  if (r.cooling != null) togs.push(tog(r.cooling, r.cooling ? t('Cooling demand on') : t('Cooling demand off')));
+  if (r.heating != null) togs.push(tog(r.heating, r.heating ? t('Heating on') : t('Heating off')));
+  if (r.cooling != null) togs.push(tog(r.cooling, r.cooling ? t('Cooling on') : t('Cooling off')));
   if (r.smart_grid != null) togs.push(tog(r.smart_grid > 0, t('Smart Grid: {mode}', {mode: [t('Free running'), t('Forced off'), t('Recommended on'), t('Forced on')][r.smart_grid]})));
   if (togs.length) tiles.push(el('div', {class: 'card'}, el('div', {class: 'head'}, icon('relay'), el('span', {class: 'k'}, t('Relays'))), ...togs));
   tiles.push(tile('clock', t('Running for'), duration(s.uptime), '', {v: 'upV', s: 'upS'}));
@@ -967,7 +971,7 @@ function reading(list) {
   }
   // The thermostat relay drives the unit from Home Assistant: the room target lives there, and the unit's own
   // room setpoint is a number nobody set
-  if (status && status.relays && 'thermostat' in status.relays) delete r.rtSp;
+  if (status && status.relays && ('heating' in status.relays || 'cooling' in status.relays)) delete r.rtSp;
   // A setpoint of exactly 0 is none: the Altherma 4 keeps its targets in the user interface
   for (const k of ['dhwSp', 'lwSp', 'rtSp', 'lwSpAdd']) if (r[k] != null && +r[k] === 0) delete r[k];
   // One error shown: the outdoor unit's, or the indoor unit's when only that one has an error (or is selected)
@@ -1318,8 +1322,9 @@ function fillSettings() {
   $('#sIndoor').onchange = () => { if ($('#sIndoor').value === 'aux') $('#sOutdoor').value = 'unit'; };
   tx('pinRx', 'G' + cfg.hp.rx); tx('pinTx', 'G' + cfg.hp.tx); tx('pinBoard', status.board || 'ESP32');
   if (status.board === 'esp32-poe') document.querySelectorAll('.pins .w5v').forEach(e => e.style.display = 'none'); // fed by its Ethernet cable or USB: no 5V wire
-  $('#sTherm').value = r.therm_pin; $('#sCool').value = r.cool_pin == null ? -1 : r.cool_pin; $('#sCoolHigh').checked = r.cool_high !== false; $('#sSg1').value = r.sg1_pin; $('#sSg2').value = r.sg2_pin; $('#sSafety').value = r.safety_pin;
-  $('#sThermHigh').checked = r.therm_high; $('#sSgHigh').checked = r.sg_high; $('#sSafetyHigh').checked = r.safety_high;
+  $('#sTherm').value = r.therm_pin; $('#sCool').value = r.cool_pin == null ? -1 : r.cool_pin; $('#sSg1').value = r.sg1_pin; $('#sSg2').value = r.sg2_pin; $('#sSafety').value = r.safety_pin;
+  $('#sSgType').value = r.sg_4relay ? '4relay' : 'gpio'; updateRelaySettings();
+  $('#sThermHigh').checked = r.therm_high; $('#sCoolHigh').checked = r.cool_high !== false; $('#sSgHigh').checked = r.sg_high; $('#sSafetyHigh').checked = r.safety_high;
   $('#sSgTimeout').value = r.sg_timeout_s || 0;
   $('#sOneTopic').checked = o.one_topic; $('#sPrefix').value = o.one_topic_prefix; $('#sBase').value = (cfg.mqtt && cfg.mqtt.base_topic) || 'espaltherma'; $('#sJsonTable').checked = o.json_table; $('#sBinNum').checked = !!o.binary_num; $('#sNoLog').checked = o.no_log; $('#sDebug').checked = o.debug_serial;
   const st = cfg.stats || {};
@@ -1334,6 +1339,13 @@ function fillSettings() {
   $('#sStaticBox').hidden = !w.static;
 }
 $('#sStatic').onchange = e => $('#sStaticBox').hidden = !e.target.checked;
+function updateRelaySettings() {
+  const is4Relay = $('#sSgType').value === '4relay';
+  $('#sGpioThermostatPins').hidden = is4Relay; $('#sSgPins').hidden = is4Relay;
+  $('#sThermHighBox').hidden = is4Relay; $('#sCoolHighBox').hidden = is4Relay; $('#sSgHighBox').hidden = is4Relay;
+  $('#sSgI2cHint').hidden = !is4Relay;
+}
+$('#sSgType').onchange = updateRelaySettings;
 $('#sSave').onclick = async () => {
   const n = id => parseInt($(id).value, 10);
   const sgText = $('#sSgTimeout').value.trim(), sgTimeout = Number(sgText);
@@ -1341,7 +1353,7 @@ $('#sSave').onclick = async () => {
     return msg('#sMsg', t('SG timeout must be a whole number from 0 to 86400 seconds.'), false);
   const d = {
     hp: {rx: n('#sRx'), tx: n('#sTx'), frequency: Math.max(5, n('#sFreq')) * 1000, outdoor_aux: $('#sOutdoor').value === 'aux', indoor_aux: $('#sIndoor').value === 'aux'},
-    relays: {therm_pin: n('#sTherm'), cool_pin: n('#sCool'), cool_high: $('#sCoolHigh').checked, sg1_pin: n('#sSg1'), sg2_pin: n('#sSg2'), safety_pin: n('#sSafety'), therm_high: $('#sThermHigh').checked, sg_high: $('#sSgHigh').checked, safety_high: $('#sSafetyHigh').checked, sg_timeout_s: sgTimeout},
+    relays: {therm_pin: n('#sTherm'), cool_pin: n('#sCool'), sg1_pin: n('#sSg1'), sg2_pin: n('#sSg2'), sg_4relay: $('#sSgType').value === '4relay', safety_pin: n('#sSafety'), therm_high: $('#sThermHigh').checked, cool_high: $('#sCoolHigh').checked, sg_high: $('#sSgHigh').checked, safety_high: $('#sSafetyHigh').checked, sg_timeout_s: sgTimeout},
     output: {one_topic: $('#sOneTopic').checked, one_topic_prefix: $('#sPrefix').value, json_table: $('#sJsonTable').checked, binary_num: $('#sBinNum').checked, no_log: $('#sNoLog').checked, debug_serial: $('#sDebug').checked},
     control: {dhw_target: $('#sDhwTarget').checked, lwt_target: $('#sLwtTarget').checked, cool_target: $('#sCoolTarget').checked, add_target: $('#sAddTarget').checked, ram_only: $('#sRamOnly').checked, hold_minutes: Math.min(1440, Math.max(0, parseInt($('#sHoldMin').value, 10) || 0)), power_limit: $('#sPowerLimit').checked},
     stats: {enabled: $('#sStats').checked, voltage: parseFloat($('#sStatsV').value) || 230, phases: n('#sStatsPh'), aux_w: parseFloat($('#sStatsAux').value) || 100, power_factor: parseFloat($('#sStatsPf').value) || 1,

@@ -9,8 +9,12 @@ static bool applySgMode(uint8_t mode, uint64_t now)
 {
   if (!smartGridConfigured())
     return false;
-  digitalWrite(config.sg1Pin, (mode & 2) ? sgActiveState() : sgInactiveState());
-  digitalWrite(config.sg2Pin, (mode & 1) ? sgActiveState() : sgInactiveState());
+  // GPIO pins or the M5Stack 4-Relay (mqtt.h); a failed I2C write leaves the mode and the timeout as they were
+  if (!setSmartGridRelays(mode & 2, mode & 1))
+  {
+    mqttSerial.println("Smart Grid relay I2C write failed");
+    return false;
+  }
   sgMode = mode;
   sgCommandTimeout.accepted(mode, now);
   return true;
@@ -46,7 +50,19 @@ void sgTimeoutLoop()
   if (!sgCommandTimeout.takeExpired(now))
     return;
   auto age = (unsigned long long)sgCommandTimeout.ageSeconds(now);
-  applySgMode(0, now);
+  static bool retryReported = false;
+  if (!applySgMode(0, now))
+  {
+    // The 4-Relay did not answer: the relays are still forced, so try again shortly (at most every 10 s)
+    const uint64_t timeoutMs = (uint64_t)config.sgTimeoutSeconds * 1000;
+    const uint64_t retryMs = timeoutMs < 10000 ? timeoutMs : 10000;
+    sgCommandTimeout.accepted(sgMode, now - (timeoutMs - retryMs));
+    if (!retryReported)
+      eventAddf("Smart Grid timeout: relay write failed after %llu s without command, retrying", age);
+    retryReported = true;
+    return;
+  }
+  retryReported = false;
   mqttSerial.printf("Smart Grid: normal operation after %llu s without a command\n", age);
   eventAddf("Smart Grid timeout: normal operation after %llu s without command", age);
   publishSgState();

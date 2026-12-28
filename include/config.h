@@ -74,6 +74,7 @@ struct AppConfig
   int8_t sg1Pin, sg2Pin;
   bool sgActiveHigh;
   uint32_t sgTimeoutSeconds; // 0: disabled; lease of the last valid SG command, checked by the main loop
+  bool sg4Relay;
   int8_t safetyPin;
   bool safetyActiveHigh;
 
@@ -160,8 +161,8 @@ void configKeepRuntime(AppConfig &next, const AppConfig &live)
   next.telemetrySent = live.telemetrySent;
 }
 
-// The Smart Grid contacts need both relays: with one pin only nothing is set up, published or switched
-inline bool smartGridConfigured() { return config.sg1Pin >= 0 && config.sg2Pin >= 0; }
+// The Smart Grid contacts need both relays (or the M5Stack 4-Relay unit): with one pin only nothing is set up, published or switched
+inline bool smartGridConfigured() { return config.sg4Relay || (config.sg1Pin >= 0 && config.sg2Pin >= 0); }
 
 // Defaults of a freshly installed board.
 void configDefaults(AppConfig &c)
@@ -187,6 +188,7 @@ void configDefaults(AppConfig &c)
   c.sg2Pin = -1;
   c.sgActiveHigh = true;
   c.sgTimeoutSeconds = 0;
+  c.sg4Relay = false;
   c.safetyPin = -1;
   c.safetyActiveHigh = true;
   strlcpy(c.oneTopicPrefix, "espaltherma/OneATTR/", sizeof(c.oneTopicPrefix));
@@ -287,6 +289,7 @@ void configToJson(const AppConfig &c, JsonDocument &doc, bool includeSecrets, bo
   relays["sg2_pin"] = c.sg2Pin;
   relays["sg_high"] = c.sgActiveHigh;
   relays["sg_timeout_s"] = c.sgTimeoutSeconds;
+  relays["sg_4relay"] = c.sg4Relay;
   relays["safety_pin"] = c.safetyPin;
   relays["safety_high"] = c.safetyActiveHigh;
 
@@ -466,13 +469,14 @@ void configFromJson(AppConfig &c, JsonVariantConst src, bool includeRuntime = fa
   JsonVariantConst relays = src["relays"];
   readNum(relays["therm_pin"], c.thermPin);
   readNum(relays["therm_high"], c.thermActiveHigh);
-  readNum(relays["sg1_pin"], c.sg1Pin);
   readNum(relays["cool_pin"], c.coolPin);
   readNum(relays["cool_high"], c.coolActiveHigh);
+  readNum(relays["sg1_pin"], c.sg1Pin);
   readNum(relays["sg2_pin"], c.sg2Pin);
   readNum(relays["sg_high"], c.sgActiveHigh);
   if (!relays["sg_timeout_s"].isNull() && sgTimeoutSettingValid(relays["sg_timeout_s"]))
     c.sgTimeoutSeconds = (uint32_t)relays["sg_timeout_s"].as<double>();
+  readNum(relays["sg_4relay"], c.sg4Relay);
   readNum(relays["safety_pin"], c.safetyPin);
   readNum(relays["safety_high"], c.safetyActiveHigh);
 

@@ -55,12 +55,12 @@ struct MqttTopics
   bool legacy;             // the default base: the exact strings of earlier versions
   // topics
   char attr[TOPIC_SIZE], lwt[TOPIC_SIZE], log[TOPIC_SIZE], detect[TOPIC_SIZE], detectRun[TOPIC_SIZE], power[TOPIC_SIZE], state[TOPIC_SIZE];
-  char sgSet[TOPIC_SIZE], sgState[TOPIC_SIZE], safety[TOPIC_SIZE], safetyState[TOPIC_SIZE], serialTx[TOPIC_SIZE], serialRx[TOPIC_SIZE];
+  char sgSet[TOPIC_SIZE], sgState[TOPIC_SIZE], relayConnectionState[TOPIC_SIZE], safety[TOPIC_SIZE], safetyState[TOPIC_SIZE], serialTx[TOPIC_SIZE], serialRx[TOPIC_SIZE];
   char cool[TOPIC_SIZE], coolState[TOPIC_SIZE]; // the cooling demand relay
   char ctlSet[TOPICS_TARGET_COUNT][TOPIC_SIZE], ctlState[TOPICS_TARGET_COUNT][TOPIC_SIZE], ctlAttrs[TOPICS_TARGET_COUNT][TOPIC_SIZE];
   char limitSet[TOPIC_SIZE], limitState[TOPIC_SIZE], limitAttrs[TOPIC_SIZE], limitOnSet[TOPIC_SIZE], limitOnState[TOPIC_SIZE]; // the power limit
   // Home Assistant discovery topics and identifiers
-  char cfgSensor[TOPIC_CFG_SIZE], cfgSwitch[TOPIC_CFG_SIZE], cfgSg[TOPIC_CFG_SIZE], cfgSafety[TOPIC_CFG_SIZE], cfgCtl[TOPICS_TARGET_COUNT][TOPIC_CFG_SIZE], cfgRestore[TOPICS_TARGET_COUNT][TOPIC_CFG_SIZE], cfgDevice[TOPIC_CFG_SIZE];
+  char cfgSensor[TOPIC_CFG_SIZE], cfgSwitch[TOPIC_CFG_SIZE], cfgHeating[TOPIC_CFG_SIZE], cfgSg[TOPIC_CFG_SIZE], cfgRelayConnection[TOPIC_CFG_SIZE], cfgSafety[TOPIC_CFG_SIZE], cfgCtl[TOPICS_TARGET_COUNT][TOPIC_CFG_SIZE], cfgRestore[TOPICS_TARGET_COUNT][TOPIC_CFG_SIZE], cfgDevice[TOPIC_CFG_SIZE];
   char cfgLimit[TOPIC_CFG_SIZE], cfgLimitOn[TOPIC_CFG_SIZE], cfgCool[TOPIC_CFG_SIZE];
   char deviceId[TOPIC_SIZE], deviceName[TOPIC_ID_SIZE];   // the device of the readings (device-based discovery)
   char relayDeviceId[TOPIC_SIZE], relayDeviceName[TOPIC_SIZE]; // the device of the relays (the legacy entities)
@@ -100,6 +100,7 @@ struct MqttTopics
     snprintf(state, sizeof(state), "%s/STATE", base);
     snprintf(sgSet, sizeof(sgSet), "%s/sg/set", base);
     snprintf(sgState, sizeof(sgState), "%s/sg/state", base);
+    snprintf(relayConnectionState, sizeof(relayConnectionState), "%s/relay_connection/state", base);
     snprintf(safety, sizeof(safety), "%s/SAFETY", base);
     snprintf(safetyState, sizeof(safetyState), "%s/SAFETY_STATE", base);
     snprintf(cool, sizeof(cool), "%s/COOL", base);
@@ -136,7 +137,9 @@ struct MqttTopics
     const char *dev = legacy ? "espaltherma" : id;
     snprintf(cfgSensor, sizeof(cfgSensor), "homeassistant/sensor/%s/config", seg);
     snprintf(cfgSwitch, sizeof(cfgSwitch), "homeassistant/switch/%s/config", seg);
+    snprintf(cfgHeating, sizeof(cfgHeating), "homeassistant/switch/%s/heating/config", seg);
     snprintf(cfgSg, sizeof(cfgSg), "homeassistant/select/%s/sg/config", seg);
+    snprintf(cfgRelayConnection, sizeof(cfgRelayConnection), "homeassistant/binary_sensor/%s/relay_connection/config", seg);
     snprintf(cfgSafety, sizeof(cfgSafety), "homeassistant/switch/%s/safety/config", seg);
     snprintf(cfgCool, sizeof(cfgCool), "homeassistant/switch/%s/cooling/config", seg);
     for (int k = 0; k < TOPICS_TARGET_COUNT; k++)
