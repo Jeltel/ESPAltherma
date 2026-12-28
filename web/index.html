@@ -482,8 +482,8 @@ td.nowrap{white-space:nowrap;color:var(--ink2)}
  <h1>System</h1>
  <div class="fw" id="sysTiles" translate="no"></div>
  <div class="cols">
-  <div class="card"><h2>Firmware update</h2><p class="sub">Check for a newer release: this browser downloads it from the ESPAltherma site and sends it to the board. Or select the OTA firmware file (.bin) of your board, from the <a href="https://github.com/raomin/ESPAltherma/releases" target="_blank" rel="noopener">releases on GitHub</a></p>
-   <div class="acts"><button id="upCheck">Check for an update</button><button class="p" id="upBtn" hidden translate="no"></button><label class="chk" style="margin:0"><input type="checkbox" id="upDev">Development builds</label></div>
+  <div class="card"><h2>Firmware update</h2><p class="sub">Check for a newer release: this browser downloads it from the ESPAltherma site and sends it to the board. Or select the OTA firmware file (.bin) of your board, from the <a href="https://github.com/Jeltel/ESPAltherma/releases" target="_blank" rel="noopener">releases on GitHub</a></p>
+   <div class="acts"><button id="upCheck">Check for an update</button><button class="p" id="upBtn" hidden translate="no"></button></div>
    <label class="chk"><input type="checkbox" id="upDaily">Check once a day and tell Home Assistant (nothing is installed by itself)</label>
    <p class="sub" id="upNote" translate="no"></p>
    <input type="file" id="fwFile" accept=".bin">
@@ -1534,7 +1534,8 @@ $('#fwBtn').onclick = () => {
 // Updates from the installer's site: this browser downloads the board's OTA file there and uploads it like a chosen
 // file; the board itself never connects to the site. The development builds are those of the preview site. Cloudflare
 // Pages serves both with Access-Control-Allow-Origin: * by default, which lets this page read them.
-const updateSite = () => $('#upDev').checked ? 'https://preview.espaltherma.pages.dev/' : 'https://espaltherma.pages.dev/';
+// This build: the 4-relay firmware, from the branch "firmware" of the fork (UPDATE_SITE in fwupdate.h).
+const updateSite = () => 'https://raw.githubusercontent.com/Jeltel/ESPAltherma/firmware/';
 // 2.0.0-beta.7 -> [2, 0, 0, 1, 7]: alpha < beta < rc < the release. A development build (2.0.0-dev, dev-1a2b3c4) has none.
 function versionRank(v) {
   const m = /^(\d+)\.(\d+)\.(\d+)(?:-(alpha|beta|rc)\.?(\d*))?$/.exec(v || '');
@@ -1553,7 +1554,6 @@ function newerVersion(latest, current) {
   return false;
 }
 let upLatest = null;
-$('#upDev').onchange = () => { $('#upBtn').hidden = true; upLatest = null; msg('#fwMsg', ''); };
 $('#upCheck').onclick = async () => {
   $('#upBtn').hidden = true; upLatest = null;
   msg('#fwMsg', t('Checking…'));

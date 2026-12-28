@@ -10,7 +10,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define UPDATE_SITE "https://espaltherma.pages.dev/"
+// The 4-relay builds: the branch "firmware" of the fork, laid out like the ESPAltherma site. GitHub does not let a
+// web page download release assets (no CORS header), a file of a branch it does.
+#define UPDATE_SITE "https://raw.githubusercontent.com/Jeltel/ESPAltherma/firmware/"
 #define UPDATE_CHECK_FIRST_MS (3UL * 60UL * 1000UL)         // after boot, once online
 #define UPDATE_CHECK_EVERY_MS (24UL * 3600UL * 1000UL)      // after a check
 #define UPDATE_CHECK_RETRY_MS (60UL * 60UL * 1000UL)        // after a failed attempt

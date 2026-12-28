@@ -867,7 +867,7 @@ void publishUpdateEntity()
   {
     int jsonLen = snprintf(json, sizeof(json),
              "{\"name\":\"Firmware\",\"uniq_id\":\"%s\",\"def_ent_id\":\"%s\",\"stat_t\":\"%s\",\"dev_cla\":\"firmware\",\"ent_cat\":\"config\","
-             "\"title\":\"ESPAltherma\",\"release_url\":\"https://github.com/raomin/ESPAltherma/releases\","
+             "\"title\":\"ESPAltherma\",\"release_url\":\"https://github.com/Jeltel/ESPAltherma/releases\","
              "\"avty_t\":\"%s\",\"pl_avail\":\"Online\",\"pl_not_avail\":\"Offline\",\"dev\":{\"ids\":\"%s\",\"name\":\"%s\"}}",
              mqttTopics.updateUniq, mqttTopics.updateEntity, mqttTopics.updateTopic, mqttTopics.lwt, mqttTopics.deviceId, mqttTopics.deviceName);
     if (!discoveryFits(jsonLen, sizeof(json), "the firmware update") || !mqttPublish(mqttTopics.cfgUpdate, json, true))
